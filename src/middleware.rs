@@ -25,6 +25,19 @@ thread_local! {
 /// Request information snapshot available to the error enricher.
 ///
 /// This struct contains request metadata that can be used to enrich errors.
+///
+/// # Example
+///
+/// ```rust
+/// use axum_anyhow::{ApiErrorBuilder, ErrorInterceptorLayer, RequestSnapshot};
+/// use serde_json::json;
+///
+/// fn add_request_info(builder: ApiErrorBuilder, req: &RequestSnapshot) -> ApiErrorBuilder {
+///     builder.meta(json!({ "method": req.method().as_str(), "uri": req.uri().to_string() }))
+/// }
+///
+/// let layer = ErrorInterceptorLayer::new(add_request_info);
+/// ```
 #[derive(Clone, Debug)]
 pub struct RequestSnapshot {
     /// The HTTP method of the request

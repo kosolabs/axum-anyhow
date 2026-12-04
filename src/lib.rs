@@ -16,7 +16,7 @@ pub use helpers::{
     unprocessable_entity,
 };
 pub use hook::on_error;
-pub use middleware::ErrorInterceptorLayer;
+pub use middleware::{ErrorInterceptorLayer, RequestSnapshot};
 
 use anyhow::Result;
 

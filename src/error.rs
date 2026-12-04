@@ -1,7 +1,7 @@
 use crate::{hook::invoke_hook, middleware::EnrichmentContext};
 use anyhow::Error;
 use axum::{
-    http::StatusCode,
+    http::{header::CONTENT_TYPE, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -35,8 +35,9 @@ pub fn set_expose_errors(expose: bool) {
 
 /// Returns whether error details are currently being exposed.
 ///
-/// This checks both the programmatic setting and the `AXUM_ANYHOW_EXPOSE_ERRORS`
-/// environment variable. The programmatic setting takes precedence.
+/// Details are exposed if either [`set_expose_errors`] was called with `true` or the
+/// `AXUM_ANYHOW_EXPOSE_ERRORS` environment variable is `1` or `true`.
+/// `set_expose_errors(false)` does not override the environment variable.
 ///
 /// # Example
 ///
@@ -253,7 +254,8 @@ struct ApiErrorResponse {
 /// Converts from `ApiError` to an HTTP `Response`.
 ///
 /// This implementation allows `ApiError` to be used as a return type in Axum handlers.
-/// The error is serialized as JSON with the status code, title, and detail fields.
+/// The error is serialized as an RFC 9457 problem details object with the
+/// `application/problem+json` content type.
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let body = Json(ApiErrorResponse {
@@ -263,7 +265,12 @@ impl IntoResponse for ApiError {
             meta: self.meta,
         });
 
-        (self.status, body).into_response()
+        (
+            self.status,
+            [(CONTENT_TYPE, "application/problem+json")],
+            body,
+        )
+            .into_response()
     }
 }
 
@@ -474,6 +481,7 @@ mod tests {
     use serial_test::serial;
 
     #[test]
+    #[serial]
     fn test_into_api_error_from_anyhow() {
         let anyhow_err = anyhow!("Something went wrong");
         let api_err: ApiError = anyhow_err.into();
@@ -601,6 +609,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_anyhow_error_coerced_to_api_error_has_defaults() {
         set_expose_errors(false);
 
@@ -649,6 +658,7 @@ mod tests {
 
         // Verify status
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.headers()[CONTENT_TYPE], "application/problem+json");
 
         // Verify JSON body structure
         let body = response.into_body();
