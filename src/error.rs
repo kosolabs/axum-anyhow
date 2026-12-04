@@ -69,9 +69,11 @@ pub fn is_expose_errors_enabled() -> bool {
 ///
 /// ```json
 /// {
+///   "type": "https://example.com/problems/not-found",
 ///   "status": 404,
 ///   "title": "Not Found",
 ///   "detail": "The requested resource does not exist",
+///   "instance": "/users/123",
 ///   "meta": {
 ///     "request_id": "abc-123"
 ///   }
@@ -106,6 +108,10 @@ struct ApiErrorInner {
     title: String,
     /// A detailed explanation of the error
     detail: Option<String>,
+    /// A URI identifying the kind of problem
+    problem_type: Option<String>,
+    /// A URI identifying this occurrence of the problem
+    instance: Option<String>,
     /// Optional metadata that can be included in the error response
     meta: Option<Value>,
     /// The underlying error that caused this API error
@@ -126,6 +132,17 @@ impl ApiError {
     /// Gets the error detail
     pub fn detail(&self) -> Option<&str> {
         self.0.detail.as_deref()
+    }
+
+    /// Gets the problem type URI, if any
+    #[doc(alias = "type")]
+    pub fn problem_type(&self) -> Option<&str> {
+        self.0.problem_type.as_deref()
+    }
+
+    /// Gets the problem instance URI, if any
+    pub fn instance(&self) -> Option<&str> {
+        self.0.instance.as_deref()
     }
 
     /// Gets the metadata, if any
@@ -216,6 +233,8 @@ impl Default for ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             title: "Internal Error".to_string(),
             detail: None,
+            problem_type: None,
+            instance: None,
             meta: None,
             error: None,
         }))
@@ -248,10 +267,14 @@ where
 /// The JSON structure used in error responses.
 #[derive(Serialize)]
 struct ApiErrorResponse {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    problem_type: Option<String>,
     status: u16,
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     meta: Option<Value>,
 }
@@ -265,9 +288,11 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let inner = *self.0;
         let body = Json(ApiErrorResponse {
+            problem_type: inner.problem_type,
             status: inner.status.as_u16(),
             title: inner.title,
             detail: inner.detail,
+            instance: inner.instance,
             meta: inner.meta,
         });
 
@@ -304,6 +329,8 @@ pub struct ApiErrorBuilder {
     status: Option<StatusCode>,
     title: Option<String>,
     detail: Option<String>,
+    problem_type: Option<String>,
+    instance: Option<String>,
     meta: Option<Value>,
     error: Option<Error>,
 }
@@ -314,6 +341,8 @@ impl Clone for ApiErrorBuilder {
             status: self.status,
             title: self.title.clone(),
             detail: self.detail.clone(),
+            problem_type: self.problem_type.clone(),
+            instance: self.instance.clone(),
             meta: self.meta.clone(),
             // anyhow::Error doesn't implement Clone, so we skip it
             error: None,
@@ -376,6 +405,56 @@ impl ApiErrorBuilder {
     /// ```
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// Sets the problem type: a URI identifying the kind of problem, serialized as
+    /// the RFC 9457 `type` member.
+    ///
+    /// Clients can match on it instead of parsing the title. It may point to
+    /// documentation, but doesn't have to resolve. When it is unset, clients treat
+    /// the problem type as `about:blank`, and the title should be the HTTP status
+    /// reason phrase.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use axum::http::StatusCode;
+    /// use axum_anyhow::ApiError;
+    ///
+    /// let error = ApiError::builder()
+    ///     .status(StatusCode::FORBIDDEN)
+    ///     .title("Out of Credit")
+    ///     .problem_type("https://example.com/problems/out-of-credit")
+    ///     .build();
+    ///
+    /// assert_eq!(error.problem_type(), Some("https://example.com/problems/out-of-credit"));
+    /// ```
+    #[doc(alias = "type")]
+    pub fn problem_type(mut self, problem_type: impl Into<String>) -> Self {
+        self.problem_type = Some(problem_type.into());
+        self
+    }
+
+    /// Sets the problem instance: a URI identifying this occurrence of the problem,
+    /// such as the request path or a request ID.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use axum::http::StatusCode;
+    /// use axum_anyhow::ApiError;
+    ///
+    /// let error = ApiError::builder()
+    ///     .status(StatusCode::NOT_FOUND)
+    ///     .title("User Not Found")
+    ///     .instance("/users/123")
+    ///     .build();
+    ///
+    /// assert_eq!(error.instance(), Some("/users/123"));
+    /// ```
+    pub fn instance(mut self, instance: impl Into<String>) -> Self {
+        self.instance = Some(instance.into());
         self
     }
 
@@ -467,6 +546,8 @@ impl ApiErrorBuilder {
             status: self.status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             title: self.title.unwrap_or_else(|| "Internal Error".to_string()),
             detail: self.detail,
+            problem_type: self.problem_type,
+            instance: self.instance,
             meta: self.meta,
             error: self.error,
         }));
@@ -889,8 +970,28 @@ mod tests {
         assert_eq!(json["status"], 404);
         assert_eq!(json["title"], "Not Found");
         assert_eq!(json["detail"], "Resource not found");
-        // Meta should be omitted from JSON when None (due to skip_serializing_if)
+        // Optional members should be omitted from JSON when None (due to skip_serializing_if)
         assert!(json.get("meta").is_none());
+        assert!(json.get("type").is_none());
+        assert!(json.get("instance").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_into_response_with_problem_type_and_instance() {
+        let api_err = ApiError::builder()
+            .status(StatusCode::FORBIDDEN)
+            .title("Out of Credit")
+            .problem_type("https://example.com/problems/out-of-credit")
+            .instance("/accounts/12345")
+            .build();
+
+        let response = api_err.into_response();
+
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+
+        assert_eq!(json["type"], "https://example.com/problems/out-of-credit");
+        assert_eq!(json["instance"], "/accounts/12345");
     }
 
     #[test]

@@ -193,6 +193,38 @@ All errors are serialized as JSON with the following structure:
 }
 ```
 
+### Problem Types and Instances
+
+RFC 9457 defines two optional members for identifying errors:
+
+- `type` is a URI identifying the kind of problem, so clients can match on it instead of parsing `title`. Set it with `problem_type`.
+- `instance` is a URI identifying this occurrence, such as the request path or a request ID. Set it with `instance`.
+
+```rust
+use axum::http::StatusCode;
+use axum_anyhow::ApiError;
+
+let error = ApiError::builder()
+    .status(StatusCode::FORBIDDEN)
+    .title("Out of Credit")
+    .detail("Your balance is 30, but that costs 50")
+    .problem_type("https://example.com/problems/out-of-credit")
+    .instance("/accounts/12345")
+    .build();
+```
+
+```json
+{
+  "type": "https://example.com/problems/out-of-credit",
+  "status": 403,
+  "title": "Out of Credit",
+  "detail": "Your balance is 30, but that costs 50",
+  "instance": "/accounts/12345"
+}
+```
+
+Both are omitted from the response when not set. Without a `type`, clients treat the problem type as `about:blank`, and the RFC recommends that `title` then be the HTTP status reason phrase (such as "Not Found").
+
 ### Adding Metadata to Errors
 
 You can include custom metadata in error responses using the `meta` field. This is useful for adding request IDs, trace information, timestamps, or other contextual data:
