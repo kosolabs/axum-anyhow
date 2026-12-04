@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0](https://github.com/kosolabs/axum-anyhow/compare/v0.11.14...v0.12.0) - 2026-12-04
+
+### Fixed
+
+- [**breaking**] serve application/problem+json and export RequestSnapshot ([#172](https://github.com/kosolabs/axum-anyhow/pull/172))
+- stop enrichment context leaking between concurrent requests ([#171](https://github.com/kosolabs/axum-anyhow/pull/171))
+
+### Other
+
+- correct stale README and API docs ([#173](https://github.com/kosolabs/axum-anyhow/pull/173))
+- *(deps)* update rust to v1.100.1 ([#170](https://github.com/kosolabs/axum-anyhow/pull/170))
+- *(deps)* update all dependencies ([#169](https://github.com/kosolabs/axum-anyhow/pull/169))
+- *(deps)* update release-plz/action action to v0.5.147 ([#167](https://github.com/kosolabs/axum-anyhow/pull/167))
+
 ## [0.11.14](https://github.com/kosolabs/axum-anyhow/compare/v0.11.13...v0.11.14) - 2026-10-23
 
 ### Other
