@@ -9,16 +9,17 @@ use axum::{
     http::{HeaderMap, Method, Uri},
     response::Response,
 };
-use futures_util::future::BoxFuture;
 use std::{
     cell::RefCell,
+    future::Future,
+    pin::Pin,
     sync::Arc,
     task::{Context, Poll},
 };
 use tower::{Layer, Service};
 
 thread_local! {
-    static ENRICHMENT_CONTEXT: RefCell<Option<EnrichmentContext>> = const { RefCell::new(None) };
+    static ENRICHMENT_CONTEXT: RefCell<Option<Arc<EnrichmentContext>>> = const { RefCell::new(None) };
 }
 
 /// Request information snapshot available to the error enricher.
@@ -70,7 +71,6 @@ type ErrorEnricher =
 ///
 /// This struct combines the request context with the enricher callback,
 /// making it easier to pass both pieces of data together through the middleware.
-#[derive(Clone)]
 pub(crate) struct EnrichmentContext {
     request: RequestSnapshot,
     enricher: ErrorEnricher,
@@ -82,18 +82,22 @@ impl EnrichmentContext {
         Self { request, enricher }
     }
 
-    /// Installs this enrichment context as the current thread-local data.
-    fn set(self) {
-        ENRICHMENT_CONTEXT.with(|data| {
-            *data.borrow_mut() = Some(self);
-        });
-    }
+    /// Runs `f` with `context` installed as the current thread's enrichment context,
+    /// restoring the previous context afterwards, even if `f` panics.
+    ///
+    /// Many requests share a thread, so the context must only be installed while one
+    /// request's future is being polled.
+    fn scope<R>(context: &Arc<Self>, f: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Arc<EnrichmentContext>>);
 
-    /// Removes the current thread-local enrichment context.
-    fn clear() {
-        ENRICHMENT_CONTEXT.with(|data| {
-            *data.borrow_mut() = None;
-        });
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ENRICHMENT_CONTEXT.set(self.0.take());
+            }
+        }
+
+        let _restore = Restore(ENRICHMENT_CONTEXT.replace(Some(context.clone())));
+        f()
     }
 
     /// Applies the enricher to the given builder.
@@ -105,12 +109,9 @@ impl EnrichmentContext {
     ///
     /// This is called internally by `ApiErrorBuilder::build()`.
     pub(crate) fn invoke(builder: ApiErrorBuilder) -> ApiErrorBuilder {
-        ENRICHMENT_CONTEXT.with(|data| {
-            if let Some(enrichment_ctx) = data.borrow().as_ref() {
-                enrichment_ctx.apply(builder)
-            } else {
-                builder
-            }
+        ENRICHMENT_CONTEXT.with_borrow(|data| match data {
+            Some(enrichment_ctx) => enrichment_ctx.apply(builder),
+            None => builder,
         })
     }
 }
@@ -135,36 +136,38 @@ where
 
 impl<S> Service<Request> for ErrorInterceptor<S>
 where
-    S: Service<Request, Response = Response> + Send + 'static,
-    S::Future: Send + 'static,
+    S: Service<Request, Response = Response>,
 {
     type Response = S::Response;
     type Error = S::Error;
-    type Future = BoxFuture<'static, Result<Self::Response, Self::Error>>;
+    type Future = ErrorInterceptorFuture<S::Future>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
     }
 
     fn call(&mut self, request: Request) -> Self::Future {
-        // Capture request context
         let snapshot = RequestSnapshot::from_request(&request);
-        let ctx = EnrichmentContext::new(snapshot, self.enricher.clone());
+        ErrorInterceptorFuture {
+            context: Arc::new(EnrichmentContext::new(snapshot, self.enricher.clone())),
+            inner: Box::pin(self.inner.call(request)),
+        }
+    }
+}
 
-        let future = self.inner.call(request);
+/// Future returned by [`ErrorInterceptor`] that installs the request's enrichment
+/// context each time the inner future is polled.
+pub struct ErrorInterceptorFuture<F> {
+    context: Arc<EnrichmentContext>,
+    inner: Pin<Box<F>>,
+}
 
-        Box::pin(async move {
-            // Install enrichment context for this task
-            ctx.set();
+impl<F: Future> Future for ErrorInterceptorFuture<F> {
+    type Output = F::Output;
 
-            // Call the inner service
-            let result = future.await;
-
-            // Remove enrichment context after request completes
-            EnrichmentContext::clear();
-
-            result
-        })
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = &mut *self;
+        EnrichmentContext::scope(&this.context, || this.inner.as_mut().poll(cx))
     }
 }
 
@@ -230,89 +233,106 @@ impl<S> Layer<S> for ErrorInterceptorLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::StatusCode;
-    use serde_json::json;
+    use axum::{body::Body, http::StatusCode, routing::get, Router};
+    use http_body_util::BodyExt;
+    use serde_json::{json, Value};
     use serial_test::serial;
+
+    fn uri_enricher() -> ErrorEnricher {
+        Arc::new(|builder: ApiErrorBuilder, req: &RequestSnapshot| {
+            builder.meta(json!({
+                "method": req.method().as_str(),
+                "uri": req.uri().to_string(),
+            }))
+        })
+    }
+
+    fn context_for(method: Method, uri: &str) -> Arc<EnrichmentContext> {
+        let snapshot = RequestSnapshot {
+            method,
+            uri: uri.parse().unwrap(),
+            headers: HeaderMap::default(),
+        };
+        Arc::new(EnrichmentContext::new(snapshot, uri_enricher()))
+    }
+
+    fn build_not_found() -> crate::ApiError {
+        crate::ApiError::builder()
+            .status(StatusCode::NOT_FOUND)
+            .title("Not Found")
+            .build()
+    }
 
     #[test]
     #[serial]
     fn test_error_enricher() {
-        let enricher = Arc::new(|builder: ApiErrorBuilder, req: &RequestSnapshot| {
-            builder.meta(json!({
-                "method": req.method.as_str(),
-                "uri": req.uri.to_string(),
-            }))
-        });
+        let error = EnrichmentContext::scope(&context_for(Method::GET, "/test"), build_not_found);
 
-        // Set up request context with enricher
-        let snapshot = RequestSnapshot {
-            method: Method::GET,
-            uri: "/test".parse().unwrap(),
-            headers: HeaderMap::default(),
-        };
-        EnrichmentContext::new(snapshot, enricher).set();
-
-        // Build an error
-        let error = crate::ApiError::builder()
-            .status(StatusCode::NOT_FOUND)
-            .title("Not Found")
-            .detail("Resource not found")
-            .build();
-
-        // Verify enrichment happened
-        assert!(error.meta().is_some());
         let meta = error.meta().unwrap();
         assert_eq!(meta["method"], "GET");
         assert_eq!(meta["uri"], "/test");
-
-        EnrichmentContext::clear();
     }
 
     #[test]
     #[serial]
     fn test_enricher_without_context() {
-        // No request context set
-        EnrichmentContext::clear();
-
-        // Build an error
-        let error = crate::ApiError::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .title("Bad Request")
-            .detail("Invalid input")
-            .build();
-
-        // Enrichment should not happen without context
-        assert!(error.meta().is_none());
+        assert!(build_not_found().meta().is_none());
     }
 
     #[test]
     #[serial]
-    fn test_request_data_lifecycle() {
-        let snapshot = RequestSnapshot {
-            method: Method::POST,
-            uri: "/api/users".parse().unwrap(),
-            headers: HeaderMap::default(),
-        };
-        let enricher = Arc::new(|builder: ApiErrorBuilder, _req: &RequestSnapshot| builder);
+    fn test_scope_restores_previous_context() {
+        let outer = context_for(Method::GET, "/outer");
+        let inner = context_for(Method::POST, "/inner");
 
-        // Install enrichment context
-        EnrichmentContext::new(snapshot.clone(), enricher).set();
-
-        // Verify it's set
-        ENRICHMENT_CONTEXT.with(|data| {
-            let borrowed = data.borrow();
-            assert!(borrowed.is_some());
-            let stored_req = &borrowed.as_ref().unwrap().request;
-            assert_eq!(stored_req.method, Method::POST);
-            assert_eq!(stored_req.uri.to_string(), "/api/users");
+        EnrichmentContext::scope(&outer, || {
+            EnrichmentContext::scope(&inner, || {});
+            assert_eq!(build_not_found().meta().unwrap()["uri"], "/outer");
         });
 
-        // Remove enrichment context
-        EnrichmentContext::clear();
+        assert!(build_not_found().meta().is_none());
+    }
 
-        // Verify it's cleared
-        ENRICHMENT_CONTEXT.with(|data| {
-            assert!(data.borrow().is_none());
+    #[test]
+    #[serial]
+    fn test_scope_restores_previous_context_on_panic() {
+        let result = std::panic::catch_unwind(|| {
+            EnrichmentContext::scope(&context_for(Method::GET, "/panics"), || panic!("boom"));
         });
+
+        assert!(result.is_err());
+        assert!(build_not_found().meta().is_none());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_concurrent_requests_keep_their_own_context() {
+        async fn fails_after_yielding() -> crate::ApiResult<()> {
+            tokio::task::yield_now().await;
+            Err(build_not_found())
+        }
+
+        async fn succeeds_after_yielding() -> crate::ApiResult<()> {
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
+            Ok(())
+        }
+
+        let app = Router::new()
+            .route("/fails", get(fails_after_yielding))
+            .route("/succeeds", get(succeeds_after_yielding))
+            .layer(ErrorInterceptorLayer::new(|builder, req| {
+                builder.meta(json!({ "uri": req.uri().to_string() }))
+            }));
+        let request = |uri| axum::http::Request::get(uri).body(Body::empty()).unwrap();
+
+        let (failed, _) = tokio::join!(
+            app.clone().call(request("/fails")),
+            app.clone().call(request("/succeeds")),
+        );
+
+        let body = failed.unwrap().into_body().collect().await.unwrap();
+        let json: Value = serde_json::from_slice(&body.to_bytes()).unwrap();
+        assert_eq!(json["meta"]["uri"], "/fails");
     }
 }
