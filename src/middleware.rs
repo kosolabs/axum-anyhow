@@ -53,7 +53,7 @@ impl RequestSnapshot {
 
     /// Creates a `RequestSnapshot` from an Axum `Request`.
     ///
-    /// Extracts the method, URI, headers, and extensions from the request.
+    /// Extracts the method, URI, and headers from the request.
     pub fn from_request(request: &Request) -> Self {
         Self {
             method: request.method().clone(),

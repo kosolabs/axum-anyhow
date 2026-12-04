@@ -17,15 +17,9 @@ This crate provides extension traits and utilities to easily convert `Result` an
 
 ## Installation
 
-Add this to your `Cargo.toml`:
-
-```toml
-[dependencies]
-anyhow = "1.0"
-axum = "0.8"
-axum-anyhow = "0.10"
-serde = "1.0"
-tokio = { version = "1.48", features = ["full"] }
+```bash
+cargo add axum-anyhow anyhow axum serde
+cargo add tokio --features full
 ```
 
 ## Quick Start
@@ -295,7 +289,7 @@ With this setup, any error created in your handlers will automatically include r
 
 The error interceptor callback receives:
 
-- A mutable reference to the `ApiErrorBuilder` - you can add metadata or modify any field
+- The `ApiErrorBuilder`, which it returns after adding metadata or modifying any field
 - A `RequestSnapshot` providing access to request information through getter methods:
   - `method()` - returns the HTTP method
   - `uri()` - returns the request URI
@@ -309,9 +303,9 @@ See the `examples/with-enricher.rs` for a complete working example.
 
 ### Exposing Error Details
 
-By default, when an `anyhow::Error` is automatically converted to an `ApiError` (via the `From` trait), the error detail is set to the generic message `"Something went wrong"`. This protects against accidentally leaking sensitive information in production.
+By default, when an `anyhow::Error` is automatically converted to an `ApiError` (via the `From` trait), the `detail` field is left out of the response. This protects against accidentally leaking sensitive information in production.
 
-However, during development, it can be helpful to see the actual error messages. You can enable this in two ways:
+However, during development, it can be helpful to see the actual error messages. You can enable this in two ways. Details are exposed if either one is enabled, so `set_expose_errors(false)` does not override the environment variable.
 
 #### Programmatically (Recommended)
 
@@ -350,7 +344,7 @@ With this enabled:
 use anyhow::anyhow;
 use axum_anyhow::ApiError;
 
-// Without expose_errors: detail = "Something went wrong"
+// Without expose_errors: no detail
 // With expose_errors: detail = "Database connection failed"
 let error: ApiError = anyhow!("Database connection failed").into();
 ```

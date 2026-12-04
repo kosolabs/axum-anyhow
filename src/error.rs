@@ -269,9 +269,8 @@ impl IntoResponse for ApiError {
 
 /// A builder for constructing `ApiError` instances.
 ///
-/// This builder provides a fluent interface for creating `ApiError` instances with
-/// optional fields. The `status`, `title`, and `detail` fields are required and must
-/// be set before calling `build()`.
+/// This builder provides a fluent interface for creating `ApiError` instances. Every
+/// field is optional; see [`build`](Self::build) for the defaults.
 ///
 /// # Example
 ///
@@ -422,10 +421,9 @@ impl ApiErrorBuilder {
 
     /// Builds the `ApiError` instance.
     ///
-    /// If `status`, `title`, or `detail` have not been set, they will default to:
+    /// If `status` or `title` have not been set, they will default to:
     /// - `status`: `StatusCode::INTERNAL_SERVER_ERROR`
     /// - `title`: `"Internal Error"`
-    /// - `detail`: `"Something went wrong"`
     ///
     /// # Example
     ///
