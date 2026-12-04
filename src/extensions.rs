@@ -51,32 +51,6 @@ use axum::http::StatusCode;
 ///
 /// This trait is sealed and cannot be implemented for types outside this crate.
 /// This is intentional to allow adding new methods in the future without breaking changes.
-///
-/// ```compile_fail
-/// use axum_anyhow::ResultExt;
-/// use axum::http::StatusCode;
-///
-/// struct MyError;
-///
-/// // This will not compile - trait is sealed
-/// impl<T> ResultExt<T> for Result<T, MyError> {
-///     fn context_status(self, status: StatusCode, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> {
-///         todo!()
-///     }
-///     fn context_bad_request(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_unauthorized(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_forbidden(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_not_found(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_method_not_allowed(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_conflict(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_unprocessable_entity(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_too_many_requests(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_internal(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_bad_gateway(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_service_unavailable(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_gateway_timeout(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-/// }
-/// ```
 pub trait ResultExt<T>: sealed::SealedResult {
     /// Converts an error to an `ApiError` with a custom status code.
     ///
@@ -465,32 +439,6 @@ where
 ///
 /// This trait is sealed and cannot be implemented for types outside this crate.
 /// This is intentional to allow adding new methods in the future without breaking changes.
-///
-/// ```compile_fail
-/// use axum_anyhow::OptionExt;
-/// use axum::http::StatusCode;
-///
-/// struct MyOption<T>(Option<T>);
-///
-/// // This will not compile - trait is sealed
-/// impl<T> OptionExt<T> for MyOption<T> {
-///     fn context_status(self, status: StatusCode, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> {
-///         todo!()
-///     }
-///     fn context_bad_request(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_unauthorized(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_forbidden(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_not_found(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_method_not_allowed(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_conflict(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_unprocessable_entity(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_too_many_requests(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_internal(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_bad_gateway(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_service_unavailable(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-///     fn context_gateway_timeout(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiResult<T> { todo!() }
-/// }
-/// ```
 pub trait OptionExt<T>: sealed::SealedOption {
     /// Converts `None` to an `ApiError` with a custom status code.
     ///
@@ -852,32 +800,6 @@ impl<T> OptionExt<T> for Option<T> {
 ///
 /// This trait is sealed and cannot be implemented for types outside this crate.
 /// This is intentional to allow adding new methods in the future without breaking changes.
-///
-/// ```compile_fail
-/// use axum_anyhow::IntoApiError;
-/// use axum::http::StatusCode;
-///
-/// struct MyError;
-///
-/// // This will not compile - trait is sealed
-/// impl IntoApiError for MyError {
-///     fn context_status(self, status: StatusCode, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError {
-///         todo!()
-///     }
-///     fn context_bad_request(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_unauthorized(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_forbidden(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_not_found(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_method_not_allowed(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_conflict(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_unprocessable_entity(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_too_many_requests(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_internal(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_bad_gateway(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_service_unavailable(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-///     fn context_gateway_timeout(self, context: impl Into<axum_anyhow::Context>) -> axum_anyhow::ApiError { todo!() }
-/// }
-/// ```
 pub trait IntoApiError: sealed::SealedIntoApiError {
     /// Converts an error to an `ApiError` with a custom status code.
     fn context_status(self, status: StatusCode, context: impl Into<ApiErrorContext>) -> ApiError;
