@@ -50,6 +50,17 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
     use std::sync::{Arc, Mutex};
 
+    /// Installs a hook that ignores errors built on other threads. The hook is
+    /// global, and tests that aren't `#[serial]` build errors concurrently.
+    fn on_error_in_this_thread(hook: impl Fn(&ApiError) + Send + Sync + 'static) {
+        let test_thread = std::thread::current().id();
+        on_error(move |err| {
+            if std::thread::current().id() == test_thread {
+                hook(err);
+            }
+        });
+    }
+
     #[test]
     #[serial]
     fn test_hook_is_called_when_error_is_built() {
@@ -57,7 +68,7 @@ mod tests {
         let called = Arc::new(AtomicBool::new(false));
 
         // Set up the hook
-        on_error({
+        on_error_in_this_thread({
             let called = called.clone();
             move |_err| {
                 called.store(true, Ordering::SeqCst);
@@ -86,7 +97,7 @@ mod tests {
         let captured_title = Arc::new(Mutex::new(None));
         let captured_detail = Arc::new(Mutex::new(None));
 
-        on_error({
+        on_error_in_this_thread({
             let captured_status = captured_status.clone();
             let captured_title = captured_title.clone();
             let captured_detail = captured_detail.clone();
@@ -127,7 +138,7 @@ mod tests {
         let second_call = Arc::new(AtomicU8::new(0));
 
         // Set first hook
-        on_error({
+        on_error_in_this_thread({
             let first_call = first_call.clone();
             move |_err| {
                 first_call.fetch_add(1, Ordering::SeqCst);
@@ -141,7 +152,7 @@ mod tests {
             .build();
 
         // Replace with second hook
-        on_error({
+        on_error_in_this_thread({
             let second_call = second_call.clone();
             move |_err| {
                 second_call.fetch_add(1, Ordering::SeqCst);
@@ -177,7 +188,7 @@ mod tests {
     fn test_hook_with_multiple_errors() {
         let counter = Arc::new(AtomicU8::new(0));
 
-        on_error({
+        on_error_in_this_thread({
             let counter = counter.clone();
             move |_err| {
                 counter.fetch_add(1, Ordering::SeqCst);
