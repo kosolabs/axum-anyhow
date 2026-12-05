@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1](https://github.com/kosolabs/axum-anyhow/compare/v0.12.0...v0.12.1) - 2026-12-05
+
+### Added
+
+- add RFC 9457 type and instance members ([#175](https://github.com/kosolabs/axum-anyhow/pull/175))
+
+### Other
+
+- box ApiError's fields ([#174](https://github.com/kosolabs/axum-anyhow/pull/174))
+- ignore errors from other threads in hook tests ([#177](https://github.com/kosolabs/axum-anyhow/pull/177))
+
 ## [0.12.0](https://github.com/kosolabs/axum-anyhow/compare/v0.11.14...v0.12.0) - 2026-12-04
 
 ### Fixed
