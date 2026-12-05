@@ -95,7 +95,11 @@ pub fn is_expose_errors_enabled() -> bool {
 ///     .build();
 /// ```
 #[derive(Debug)]
-pub struct ApiError {
+pub struct ApiError(Box<ApiErrorInner>);
+
+/// The fields of an [`ApiError`], boxed so that `Result<T, ApiError>` stays small.
+#[derive(Debug)]
+struct ApiErrorInner {
     /// The HTTP status code for this error
     status: StatusCode,
     /// A short, human-readable summary of the error
@@ -111,27 +115,27 @@ pub struct ApiError {
 impl ApiError {
     /// Gets the HTTP status code
     pub fn status(&self) -> StatusCode {
-        self.status
+        self.0.status
     }
 
     /// Gets the error title
     pub fn title(&self) -> &str {
-        &self.title
+        &self.0.title
     }
 
     /// Gets the error detail
     pub fn detail(&self) -> Option<&str> {
-        self.detail.as_deref()
+        self.0.detail.as_deref()
     }
 
     /// Gets the metadata, if any
     pub fn meta(&self) -> Option<&Value> {
-        self.meta.as_ref()
+        self.0.meta.as_ref()
     }
 
     /// Gets the underlying error, if any
     pub fn error(&self) -> Option<&Error> {
-        self.error.as_ref()
+        self.0.error.as_ref()
     }
 
     /// Creates a new builder for constructing an `ApiError`.
@@ -175,11 +179,12 @@ impl ApiError {
     /// let anyhow_error = api_error.into_error();
     /// ```
     pub fn into_error(self) -> Error {
-        let msg = match self.detail {
-            Some(detail) => format!("{}: {}", self.title, detail),
-            None => self.title.clone(),
+        let inner = *self.0;
+        let msg = match inner.detail {
+            Some(detail) => format!("{}: {}", inner.title, detail),
+            None => inner.title,
         };
-        if let Some(error) = self.error {
+        if let Some(error) = inner.error {
             error.context(msg)
         } else {
             anyhow::anyhow!("{}", msg)
@@ -207,13 +212,13 @@ impl Default for ApiError {
     /// assert!(error.error().is_none());
     /// ```
     fn default() -> Self {
-        Self {
+        Self(Box::new(ApiErrorInner {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             title: "Internal Error".to_string(),
             detail: None,
             meta: None,
             error: None,
-        }
+        }))
     }
 }
 
@@ -258,15 +263,16 @@ struct ApiErrorResponse {
 /// `application/problem+json` content type.
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let inner = *self.0;
         let body = Json(ApiErrorResponse {
-            status: self.status.as_u16(),
-            title: self.title,
-            detail: self.detail,
-            meta: self.meta,
+            status: inner.status.as_u16(),
+            title: inner.title,
+            detail: inner.detail,
+            meta: inner.meta,
         });
 
         (
-            self.status,
+            inner.status,
             [(CONTENT_TYPE, "application/problem+json")],
             body,
         )
@@ -457,13 +463,13 @@ impl ApiErrorBuilder {
     pub fn build(mut self) -> ApiError {
         self = EnrichmentContext::invoke(self);
 
-        let error = ApiError {
+        let error = ApiError(Box::new(ApiErrorInner {
             status: self.status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
             title: self.title.unwrap_or_else(|| "Internal Error".to_string()),
             detail: self.detail,
             meta: self.meta,
             error: self.error,
-        };
+        }));
 
         invoke_hook(&error);
         error
@@ -484,9 +490,9 @@ mod tests {
         let anyhow_err = anyhow!("Something went wrong");
         let api_err: ApiError = anyhow_err.into();
 
-        assert_eq!(api_err.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(api_err.title, "Internal Error");
-        assert_eq!(api_err.detail, None);
+        assert_eq!(api_err.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(api_err.0.title, "Internal Error");
+        assert_eq!(api_err.0.detail, None);
     }
 
     #[test]
@@ -497,10 +503,10 @@ mod tests {
             .detail("Email is required")
             .build();
 
-        assert_eq!(error.status, StatusCode::BAD_REQUEST);
-        assert_eq!(error.title, "Validation Error");
-        assert_eq!(error.detail, Some("Email is required".to_string()));
-        assert!(error.error.is_none());
+        assert_eq!(error.0.status, StatusCode::BAD_REQUEST);
+        assert_eq!(error.0.title, "Validation Error");
+        assert_eq!(error.0.detail, Some("Email is required".to_string()));
+        assert!(error.0.error.is_none());
     }
 
     #[test]
@@ -513,13 +519,13 @@ mod tests {
             .error(underlying_error)
             .build();
 
-        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(error.title, "Database Error");
+        assert_eq!(error.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.0.title, "Database Error");
         assert_eq!(
-            error.detail,
+            error.0.detail,
             Some("Could not connect to the database".to_string())
         );
-        assert!(error.error.is_some());
+        assert!(error.0.error.is_some());
     }
 
     #[test]
@@ -530,9 +536,9 @@ mod tests {
             .detail("Resource not found".to_string())
             .build();
 
-        assert_eq!(error.status, StatusCode::NOT_FOUND);
-        assert_eq!(error.title, "Not Found");
-        assert_eq!(error.detail, Some("Resource not found".to_string()));
+        assert_eq!(error.0.status, StatusCode::NOT_FOUND);
+        assert_eq!(error.0.title, "Not Found");
+        assert_eq!(error.0.detail, Some("Resource not found".to_string()));
     }
 
     #[test]
@@ -542,9 +548,9 @@ mod tests {
             .detail("Something went wrong")
             .build();
 
-        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(error.title, "Error");
-        assert_eq!(error.detail, Some("Something went wrong".to_string()));
+        assert_eq!(error.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.0.title, "Error");
+        assert_eq!(error.0.detail, Some("Something went wrong".to_string()));
     }
 
     #[test]
@@ -554,9 +560,9 @@ mod tests {
             .detail("Something went wrong")
             .build();
 
-        assert_eq!(error.status, StatusCode::BAD_REQUEST);
-        assert_eq!(error.title, "Internal Error");
-        assert_eq!(error.detail, Some("Something went wrong".to_string()));
+        assert_eq!(error.0.status, StatusCode::BAD_REQUEST);
+        assert_eq!(error.0.title, "Internal Error");
+        assert_eq!(error.0.detail, Some("Something went wrong".to_string()));
     }
 
     #[test]
@@ -566,19 +572,19 @@ mod tests {
             .title("Error")
             .build();
 
-        assert_eq!(error.status, StatusCode::BAD_REQUEST);
-        assert_eq!(error.title, "Error");
-        assert_eq!(error.detail, None);
+        assert_eq!(error.0.status, StatusCode::BAD_REQUEST);
+        assert_eq!(error.0.title, "Error");
+        assert_eq!(error.0.detail, None);
     }
 
     #[test]
     fn test_api_error_builder_all_defaults() {
         let error = ApiError::builder().build();
 
-        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(error.title, "Internal Error");
-        assert_eq!(error.detail, None);
-        assert!(error.error.is_none());
+        assert_eq!(error.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.0.title, "Internal Error");
+        assert_eq!(error.0.detail, None);
+        assert!(error.0.error.is_none());
     }
 
     #[test]
@@ -590,20 +596,20 @@ mod tests {
             .error(anyhow!("Duplicate email"))
             .build();
 
-        assert_eq!(error.status, StatusCode::CONFLICT);
-        assert_eq!(error.title, "Conflict");
-        assert_eq!(error.detail, Some("User already exists".to_string()));
-        assert!(error.error.is_some());
+        assert_eq!(error.0.status, StatusCode::CONFLICT);
+        assert_eq!(error.0.title, "Conflict");
+        assert_eq!(error.0.detail, Some("User already exists".to_string()));
+        assert!(error.0.error.is_some());
     }
 
     #[test]
     fn test_api_error_default() {
         let error = ApiError::default();
 
-        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(error.title, "Internal Error");
-        assert_eq!(error.detail, None);
-        assert!(error.error.is_none());
+        assert_eq!(error.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.0.title, "Internal Error");
+        assert_eq!(error.0.detail, None);
+        assert!(error.0.error.is_none());
     }
 
     #[test]
@@ -614,10 +620,10 @@ mod tests {
         let anyhow_err = anyhow!("Some error occurred");
         let api_err: ApiError = anyhow_err.into();
 
-        assert_eq!(api_err.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(api_err.title, "Internal Error");
-        assert_eq!(api_err.detail, None);
-        assert!(api_err.error.is_some());
+        assert_eq!(api_err.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(api_err.0.title, "Internal Error");
+        assert_eq!(api_err.0.detail, None);
+        assert!(api_err.0.error.is_some());
     }
 
     #[test]
@@ -625,11 +631,11 @@ mod tests {
         let from_default = ApiError::default();
         let from_builder = ApiError::builder().build();
 
-        assert_eq!(from_default.status, from_builder.status);
-        assert_eq!(from_default.title, from_builder.title);
-        assert_eq!(from_default.detail, from_builder.detail);
-        assert!(from_default.error.is_none());
-        assert!(from_builder.error.is_none());
+        assert_eq!(from_default.0.status, from_builder.0.status);
+        assert_eq!(from_default.0.title, from_builder.0.title);
+        assert_eq!(from_default.0.detail, from_builder.0.detail);
+        assert!(from_default.0.error.is_none());
+        assert!(from_builder.0.error.is_none());
     }
 
     #[tokio::test]
@@ -708,13 +714,13 @@ mod tests {
         let anyhow_err = anyhow!("Database connection failed");
         let api_err: ApiError = anyhow_err.into();
 
-        assert_eq!(api_err.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(api_err.title, "Internal Error");
+        assert_eq!(api_err.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(api_err.0.title, "Internal Error");
         assert_eq!(
-            api_err.detail,
+            api_err.0.detail,
             Some("Database connection failed".to_string())
         );
-        assert!(api_err.error.is_some());
+        assert!(api_err.0.error.is_some());
 
         set_expose_errors(false);
     }
@@ -727,10 +733,10 @@ mod tests {
         let anyhow_err = anyhow!("Database connection failed");
         let api_err: ApiError = anyhow_err.into();
 
-        assert_eq!(api_err.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(api_err.title, "Internal Error");
-        assert_eq!(api_err.detail, None);
-        assert!(api_err.error.is_some());
+        assert_eq!(api_err.0.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(api_err.0.title, "Internal Error");
+        assert_eq!(api_err.0.detail, None);
+        assert!(api_err.0.error.is_some());
     }
 
     #[test]
@@ -741,7 +747,7 @@ mod tests {
         let anyhow_err = anyhow!("Connection timeout");
         let api_err: ApiError = anyhow_err.into();
 
-        assert_eq!(api_err.detail, Some("Connection timeout".to_string()));
+        assert_eq!(api_err.0.detail, Some("Connection timeout".to_string()));
 
         set_expose_errors(false);
     }
@@ -762,7 +768,7 @@ mod tests {
 
         // Should expose details via env var
         assert_eq!(
-            api_err.detail,
+            api_err.0.detail,
             Some("Environment variable test".to_string())
         );
 
@@ -788,7 +794,7 @@ mod tests {
 
         // Should expose details because programmatic setting takes precedence
         assert_eq!(
-            api_err.detail,
+            api_err.0.detail,
             Some("Programmatic override test".to_string())
         );
 
@@ -810,12 +816,12 @@ mod tests {
             .meta(json!({"request_id": "abc-123", "timestamp": 1234567890}))
             .build();
 
-        assert_eq!(error.status, StatusCode::NOT_FOUND);
-        assert_eq!(error.title, "Not Found");
-        assert_eq!(error.detail, Some("User not found".to_string()));
-        assert!(error.meta.is_some());
+        assert_eq!(error.0.status, StatusCode::NOT_FOUND);
+        assert_eq!(error.0.title, "Not Found");
+        assert_eq!(error.0.detail, Some("User not found".to_string()));
+        assert!(error.0.meta.is_some());
 
-        let meta = error.meta.unwrap();
+        let meta = error.0.meta.unwrap();
         assert_eq!(meta["request_id"], "abc-123");
         assert_eq!(meta["timestamp"], 1234567890);
     }
@@ -828,13 +834,13 @@ mod tests {
             .detail("Invalid input")
             .build();
 
-        assert!(error.meta.is_none());
+        assert!(error.0.meta.is_none());
     }
 
     #[test]
     fn test_api_error_default_has_none_meta() {
         let error = ApiError::default();
-        assert!(error.meta.is_none());
+        assert!(error.0.meta.is_none());
     }
 
     #[tokio::test]
@@ -899,13 +905,13 @@ mod tests {
             .error(anyhow!("Unique constraint violation"))
             .build();
 
-        assert_eq!(error.status, StatusCode::CONFLICT);
-        assert_eq!(error.title, "Conflict");
-        assert_eq!(error.detail, Some("Resource already exists".to_string()));
-        assert!(error.error.is_some());
-        assert!(error.meta.is_some());
+        assert_eq!(error.0.status, StatusCode::CONFLICT);
+        assert_eq!(error.0.title, "Conflict");
+        assert_eq!(error.0.detail, Some("Resource already exists".to_string()));
+        assert!(error.0.error.is_some());
+        assert!(error.0.meta.is_some());
 
-        let meta = error.meta.unwrap();
+        let meta = error.0.meta.unwrap();
         assert_eq!(meta["duplicate_field"], "email");
         assert_eq!(meta["value"], "test@example.com");
     }
